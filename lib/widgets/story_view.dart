@@ -398,6 +398,16 @@ class StoryView extends StatefulWidget {
   /// Callback for when a story and it index is currently being shown.
   final void Function(StoryItem storyItem, int index)? onStoryShow;
 
+  /// Callback fired when a slide's countdown finishes naturally (its
+  /// [AnimationController] reaches [AnimationStatus.completed]), right
+  /// before advancing to the next slide. Reports the wall-clock time
+  /// actually observed alongside [storyItem.duration], so callers can
+  /// detect cases where the OS scales animation durations (e.g. Android's
+  /// "Transition animation scale" accessibility/developer setting, which
+  /// can make [AnimationController]s run up to ~20x faster than configured).
+  final void Function(StoryItem storyItem, int index, Duration actualElapsed)?
+      onStoryAutoAdvance;
+
   /// Where the progress indicator should be placed.
   final ProgressPosition progressPosition;
 
@@ -440,6 +450,7 @@ class StoryView extends StatefulWidget {
     this.indicatorHeight = IndicatorHeight.large,
     this.indicatorOuterPadding = const EdgeInsets.symmetric(horizontal: 16, vertical: 8,),
     this.timerCanGoNextDelay = 4,
+    this.onStoryAutoAdvance,
   });
 
   @override
@@ -549,12 +560,27 @@ class StoryViewState extends State<StoryView> with TickerProviderStateMixin {
       widget.onStoryShow!(storyItem, storyItemIndex);
     }
 
-    _animationController =
-        AnimationController(duration: storyItem.duration, vsync: this);
+    _animationController = AnimationController(
+      duration: storyItem.duration,
+      vsync: this,
+      // AnimationBehavior.normal (the default) obeys the OS "reduce motion"
+      // setting (Android's "Transition animation scale" / "Remove
+      // animations"), which can scale this controller's duration down to
+      // ~5% of what's configured — an 18s slide finishes in under a second.
+      // .preserve always honors the configured duration.
+      animationBehavior: AnimationBehavior.preserve,
+    );
 
     _animationController!.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
         storyItem.shown = true;
+        if (widget.onStoryAutoAdvance != null && _currentStoryStartTime != null) {
+          widget.onStoryAutoAdvance!(
+            storyItem,
+            storyItemIndex,
+            DateTime.now().difference(_currentStoryStartTime!),
+          );
+        }
         if (widget.storyItems.last != storyItem) {
           _beginPlay();
         } else {
